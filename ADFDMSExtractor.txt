@@ -1,0 +1,481 @@
+ADFDMSExtractor 1.3.3
+=====================
+
+Command-line extractor for Amiga ADF disk images and DMS (DiskMasher) archives.
+Source code and project: https://github.com/Marco-Pistella/ADFDMSExtractor (MIT license)
+
+
+1. WHAT IT DOES
+---------------
+
+ADFDMSExtractor reads an Amiga disk image (.adf) or a DMS archive (.dms) and lists, tests or extracts the files that
+the Amiga disk holds. It runs from a command line or terminal, writes everything it does to the standard output (so
+one redirection keeps the whole process) and creates the same file names in every environment.
+
+The format is recognized from the content, not from the extension. The disk can be OFS or FFS (also with the
+directory cache, DOS\4 and DOS\5), double density (880 KB) or high density (1760 KB), standard or with a damaged root
+block, and a DMS archive can be damaged or encrypted: the readers repair what can be repaired, find the key of an
+encrypted archive from its data (no password is asked), keep what can be read, and say what was found and what was
+done (section 6). With the option -r the program also searches the blocks that the file system does not use for
+deleted, damaged or partial files (section 7).
+
+OFS or FFS is taken from the bootblock and checked against the files: a bootblock that says FFS on a disk whose files
+have OFS data blocks is read as OFS (and the program says so). What decides are the files that the tree of directories
+reaches, the live file system; the headers and blocks that a format over another disk left in the free blocks are not
+looked at, since they say nothing of the disk as it is. Without a root block the headers that are left are all there is
+and the majority decides.
+
+Not supported (the program says so and does not guess):
+  - the file system with long file names of AmigaOS 3.2 (DOS\6 and DOS\7). It is recognized from the markers that the
+    disk has (the bootblock says DOS\6 or DOS\7, the root block is right, and the headers that the root points to
+    cannot be read with the layout of the other file systems), so a badly damaged disk of that kind may not be
+    recognized. A disk that is recognized is refused with a message; a DMS archive that holds one still gives its
+    unpacked image (section 4).
+  - hard links and soft links of the Amiga file system: they are not listed and not extracted. "Every file" means
+    every file and directory of the disk, not every kind of object of the file system.
+  - DMS archives that hold files and not a disk image (disk type 7): they are refused with a message.
+
+
+2. COMMANDS
+-----------
+
+  ADFDMSExtractor x <archive_dms|image_adf> [-o <dir>] [-r] [-l <logfile>]
+      Extract every file, with its full path, into the current directory (or into <dir>).
+
+  ADFDMSExtractor e <archive_dms|image_adf> <path_in_the_archive> [-o <dir>] [-r] [-l <logfile>]
+      Extract one file into the current directory (or into <dir>), under its own name (no directory is created for
+      the path to it). If the path is a directory, it is extracted with everything in it.
+
+  ADFDMSExtractor l <archive_dms|image_adf> [-r] [-l <logfile>]
+      List the content: type, size, date and time, state and path of every item.
+
+  ADFDMSExtractor t <archive_dms|image_adf> [-r] [-l <logfile>]
+      Test the content: every file is read completely, nothing is written. The CRC-32 of each file is shown, so the
+      content can be compared with another copy or another environment. The last line says "Result: OK" or
+      "Result: PROBLEMS FOUND (see the lines above)".
+
+Options (-o: x and e; -r and -l: all the commands; the value can follow the letter, "-o out" or "-oout"):
+
+  -o <dir>      Directory for the extracted files. It is created, with the directories above it, if it does not
+                exist. The names inside it follow the rules of section 5. Not valid for l and t.
+  -r, --rescue  Also search the blocks that the file system does not use (deleted, damaged or partial files) and show
+                what is found in the folder _RESCUE of the disk (section 7). Without -r nothing is searched and no
+                _RESCUE appears. For l and t the files found are listed and tested; for e the path of one of them can
+                be given. With -r a disk image that has no Amiga DOS file system is accepted and its blocks are
+                searched as they are (without it, a file that is not a DMS archive is refused).
+  -l <logfile>  Everything that is shown on the screen is also written to this file, every line with the date and the
+                time ("2026-11-20 14:03:07 ..."). The file is appended to: the log of earlier runs is kept. A file
+                that does not exist, or is empty, is a new log. A file that exists must be a log of this program:
+                its first line must be the complete banner of the program ("<date> <time> ADFDMSExtractor <version>
+                - Amiga ADF/DMS disk image extractor", with its line end), as the first line of every log is, of
+                any version; the date and the time must be real (month 1-12, a day that the month has, hour 0-23,
+                minute 0-59, second 0-60, where 60 is a leap second) and the version must be numbers separated by
+                single dots ("1.3.2"); otherwise it is refused, and so is a file that cannot be read or checked: the
+                name of an archive, or of any other file, can never be taken for a log and written to. The file is
+                opened once, for reading and appending, and checked through that same opening. A log whose last line
+                was cut (a run that was stopped) gets a line end before the new lines. The log is a binary file: its
+                lines end with CR LF on DOS, OS/2 and Windows and with LF on the other systems.
+
+Other forms: -h, --help, /? or help show the usage; -v or --version shows the version. The command letter can be
+upper or lower case.
+
+The path of the e command is written as the l command shows it: names separated by / (a \ is accepted too), case
+does not count. Example:  ADFDMSExtractor e game.dms S/Startup-Sequence
+
+Exit code (when several apply, the highest is returned):
+
+  0  everything was read and written without any problem
+  1  finished, but the disk or the archive is damaged (repairs made, tracks that are not verified, incomplete or
+     unreadable files). A disk without any Amiga DOS file system (a game disk with its own format) is not damaged.
+  2  wrong command line (also a log file that is not a log of this program)
+  3  the input cannot be opened, or it is not a disk that can be read
+  4  the item asked for by the e command does not exist
+  5  an output file or directory, or the log file, could not be written (also when the system refused a path that is
+     too long for it: the message says that the path is long)
+  6  not enough memory
+  7  items were not processed because of a limit of the program: a path of more than about 4000 characters, or
+     directories nested more than 64 levels
+
+
+3. THE PROCESS THAT IS SHOWN
+----------------------------
+
+All the messages go to the standard output, in English:
+
+  - the input, and what the readers find while they open it (lines that start with "|"; "ERROR:" and "note:" mark the
+    problems and the repairs);
+  - a summary of the disk: container (a DMS archive also with its mode, the version of DMS that made it and
+    "encrypted"), file system, capacity, root block, DMS tracks and repaired DMS headers, bad sectors and tracks, the
+    files recovered, state (and, with -r, the search of the blocks that nothing uses);
+  - one line for every item that is listed, tested or written, with the result;
+  - the list of the names that the program changed (section 5), if there are any;
+  - a final summary;
+  - while a damaged archive is repaired, one dot "." for every second of calculation, so that a long search is seen
+    to be at work (the next message starts on a new line).
+
+The log file has the same lines as the screen, each with the date and time in front, the list of the changed names
+included.
+
+Redirect it as usual:  ADFDMSExtractor x game.dms > extract.log
+Or let the program keep the log, with the date and time of every line:  ADFDMSExtractor x game.dms -o out -l extract.log
+A log that cannot be written (a full disk) is reported and the run goes on without it; the exit code is 5.
+
+
+4. THE ITEMS
+------------
+
+Besides the files and directories of the disk, the listing can hold:
+
+  _RECOVERED/             files and data blocks that the directory tree does not reach (damaged or missing root block,
+                          unlinked headers, data blocks whose header is lost). Files whose header survives keep their
+                          name; data without a header is named DATA_<n>.bin.
+  _RESCUE/                (only with -r, and only if something was found) deleted, damaged or partial files found in
+                          the blocks that nothing uses (section 7).
+  <archive name>.adf      (DMS only) the unpacked disk image, the same file that an emulator reads.
+  _RECOVERY_REPORT.txt    (only if the disk or archive is damaged) what was found and what was repaired.
+
+The command x extracts the files and directories of the disk, _RECOVERED and _RESCUE. The unpacked image and the report
+are shown by l as "virt" items and skipped by x; the e command extracts them, for example:
+  ADFDMSExtractor e game.dms game.adf
+The exception is a DMS archive that holds no Amiga DOS file system (a game disk with its own format), or one that is
+not supported (long file names): there x writes the unpacked image, because nothing else can be extracted.
+
+
+5. FILE NAMES AND DATES
+-----------------------
+
+The names are the same in every environment (DOS, OS/2, Windows, Linux, macOS, AmigaOS). The source of the rules is
+that every system must accept every name, so the rules are the strictest of all of them. The names are plain ASCII:
+the code pages of DOS and OS/2, the UTF-8 of Linux, the normalization of macOS and the ISO 8859-1 of AmigaOS would
+otherwise give different names.
+
+  1. A Latin-1 letter becomes the ASCII letters it is made of: A grave, acute, circumflex, tilde, diaeresis, ring
+     -> A; AE ligature -> AE; C cedilla -> C; E, I, N, O, U, Y with any accent -> E, I, N, O, U, Y; O with stroke -> O;
+     Eth -> D; Thorn -> Th; sharp s -> ss; the same for the lower case letters (ae, c, e, i, n, o, u, y, d, th, ss).
+     Other symbols become: no-break space -> space, inverted exclamation mark -> !, cent -> c, pound -> L, yen -> Y,
+     section -> S, copyright -> C, registered -> R, soft hyphen -> -, plus-minus -> +, superscripts 1 2 3 -> 1 2 3,
+     micro -> u, pilcrow -> P, middle dot -> ., cedilla -> ',', acute -> ', degree and ordinal signs -> o, feminine
+     ordinal -> a, multiplication -> x, currency -> o; every other one -> _.
+  2. Control characters, the characters 0x7F-0x9F and  < > : " / \ | ? *  become _.
+  3. A dot or a space at the end of a name becomes _ ("." and ".." can never be names).
+  4. An empty name becomes _.
+  5. A device name of DOS, OS/2 or Windows (CON, PRN, AUX, NUL, COM0-9, LPT0-9, CLOCK$, CONIN$, CONOUT$, KBD$,
+     SCREEN$, POINTER$, MOUSE$), with or without an extension, gets a _ in front.
+  6. A name has at most 30 characters, the limit of OFS and of the classic FFS of AmigaOS (FFS2 allows 107): a Latin-1
+     letter that becomes two letters can make a name longer, and the end of the name is cut. The suffix of rule 7 and the
+     one of the files that already exist are part of the 30 characters: the end of the name is cut to make room for it.
+  7. Two items of a directory whose names are the same after rules 1-6, case apart, get a number: the first keeps its
+     name, the next ones get ~2, ~3, ... after the name (Report.txt, REPORT.TXT~2, report.txt~3). Which item keeps the
+     plain name is decided by the order of the disk structure, the same in every environment.
+  8. The name of the unpacked image is the name of the archive without its extension, plus .adf, with the same rules
+     (a run of non-ASCII characters of the host name becomes one _), and 30 characters at most with the extension.
+
+The names that the program changed are listed at the end of every command (and so they are in the log): the Amiga path
+and the path that was written, with the reason (characters replaced, same name as another item of the directory, name
+taken on the disk). Only the items whose own name changed are listed; a name is shown as the Amiga disk has it, with
+every byte above 0x7E (the ISO 8859-1 letters) and the backslash as \xHH, so that the list is plain ASCII too:
+"Caf\xE8.txt  ->  Cafe.txt". The commands l and t list the names that the extraction would change. A line of the list is
+always written whole, however long the paths are: the Amiga path of a tree of 64 directories with 30-byte names of
+non-ASCII letters has about 7700 characters, and it has no limit of its own (the limits of section 5 are those of the
+path that is created).
+
+Nothing is ever overwritten. A file is created with an operation that fails if the name is taken, so a file that
+appears between the check and the creation is not overwritten either. If a file or directory with the name to write
+already exists (from a previous run, a link, or a name that the system keeps equal in a way the rules above do not
+foresee), ~2, ~3, ... is added to the name of the new item, up to a free name. An existing directory is used as it is
+and its files are protected one by one. A link is never followed: a symbolic link is a name that is taken, so nothing is
+written through a link that was in the way. A link is recognized as the system tells it: lstat on Linux, macOS and the
+other Unix systems; the reparse points (symbolic links, junctions) on Windows (build option ADX_NO_WINLINKS leaves this
+out); DOS and OS/2 have none. On AmigaOS the soft links cannot be told from the directories that they point to, so an
+existing directory is never used there: a new one with ~2 is made. The directory given with -o is the exception: it can
+be a link. The line of the item shows the name that was really written ("-> name").
+
+The check of a directory that is already there is made by its name, a moment before the files are written into it, and
+it is not one operation with them as the creation of a file is: do not extract into a directory that another user or
+process can change while the program runs (a directory replaced by a link in that moment would be followed).
+
+The rules of this section make the names identical when the destination directory is empty. In a directory that
+already holds files, the file system decides what is taken: a system that keeps FOO and foo apart (Linux) and one that
+does not (Windows, macOS, DOS, AmigaOS) can give different numbers to the same name.
+
+On DOS, long names are taken as supported; if they are not, DOS shortens them as it does for any program.
+
+The date and time of every file and directory are set from the Amiga date (a local time, kept as it is), to the second
+(on AmigaOS the time stamp of the disk is set as it is, with dos.library). They are not set if the date is not
+plausible or the system refuses them (build option ADX_NO_FILETIME turns this off).
+Directories nested deeper than 64 levels, and paths of more than about 4000 characters, are not processed (exit code 7);
+a path that the system refuses (the limit of Windows is 260 characters) is a write error of that item (exit code 5),
+and the rest of the disk is extracted.
+
+
+6. DAMAGED DISKS AND ARCHIVES
+-----------------------------
+
+The readers of ADFDMSExtractor are the ones of ADFDMSView 2.4.3 (https://github.com/Marco-Pistella/ADFDMSView), with
+the changes that are listed in CHANGELOG.txt. What follows is what they do.
+
+DMS archives: every mode is unpacked (NOCOMP, SIMPLE, QUICK, MEDIUM, DEEP, HEAVY1, HEAVY2), of a double density disk
+(a cylinder of 11264 bytes) or of a high density one (22528 bytes). The checksums of the headers and of every track
+are checked. The tracks of a disk are numbered 0-79; the engine also reads the layout of 160 half-cylinder tracks of
+5632 bytes, numbered 0-159, and in that layout the track 80 is data of the disk (in every other archive it is the file
+description, which is not part of the disk and is not encrypted). The banner of the archive (track number 0xFFFF) and
+the small fake boot block (1 KiB) that some archives hold are not data of the disk either. A track that appears twice
+is used once: the one that is verified, or else the first. An archive of disk type 7 holds files and not a disk image:
+it is refused.
+
+A damaged archive header is reported and the archive is still read: when the CRC of the header is wrong, the disk
+information of the header is ignored (the tracks tell the rest) and the flag of encryption is kept; when the signature
+"DMS!" is damaged, the first track header must be right. A damaged track header is repaired if its fields can be
+worked out (one or two damaged bytes, or only its CRC field; the number of the track and the place where its data end
+must agree); a header that cannot be repaired is skipped by searching for the next valid one. The packed data of a
+track end at the next valid header, so a lost or an added byte is seen from the length (for the last track, which has
+no next header, the end of the file gives it), and an archive that ends inside its last track is unpacked as far as it
+goes.
+
+The modes that keep a dictionary from one track to the next (all but NOCOMP and SIMPLE) continue from the dictionary
+that the previous tracks left. When that dictionary is uncertain (a track was lost or damaged, a header was skipped), a
+track whose checksum is wrong is unpacked again from an empty dictionary, and the report says so. In the HEAVY modes
+two points are not fixed by the format: a last match that goes past the end of the track, and an incomplete table of
+distances. The first reading clips the match at the end of the track and reads the table as "repeat the last
+distance"; if the checksum of the track is then wrong, the other readings of those two points are tried, and the
+first that gives a right checksum is kept (the report says that the track was decoded with tolerance).
+
+A damaged track is repaired by searching for the few wrong bits or bytes that its checksums point at, within a limit of
+trial unpacks (400000 for the archive, 40000 for the bits of a track), and not of time: the result is the same on every
+machine, only the time that it takes changes (a dot is shown for every second). The search is for a byte lost, a byte
+too many or a byte replaced, and for wrong bits: a burst of up to 16 bits, or two single bits more than 15 bits apart
+(the CRC16 is linear, so the pattern of the bits is calculated from the CRC and not searched for). Every candidate is
+unpacked and must give the right checksum of the track and, in the modes with a dictionary, the right end of the data.
+In NOCOMP and SIMPLE the checksum is a sum of bytes, and several repairs of one byte can fit
+the CRC and the sum together: a byte lost, a byte too many, a byte replaced. For each kind of damage all the repairs are
+tried together, and one is applied only if exactly one fits; otherwise none is applied, the track is kept as it is and the
+report says how many fit. If the search of wrong bits then finds a correction (fewest bits first), it is applied but the
+track is shown as not verified, because it was not the only one. A track that cannot be repaired is kept as far as it
+could be unpacked and marked, or counted as lost.
+
+The tracks are reported as: right (the CRC of the packed data and the checksum of the unpacked data are both right),
+repaired, not verified, best effort, lost or absent. "Not verified" also covers a track whose checksum is right but
+whose packed-data CRC is wrong (or whose data end inside the track): the data are very likely right, but not with the
+certainty of a right pair, and the archive is then reported as damaged.
+
+An encrypted archive is opened if the key can be found from the data: up to 65536 keys are tried, also when the CRC of
+the first track is wrong, without a time limit. In NOCOMP and SIMPLE all the keys are tried (the checksum is weak: if
+several fit, the only one that makes a plausible boot block is taken; if there is not exactly one such key, the first
+one is taken and the track is shown as not verified); in the other
+modes the search ends at the first key that gives a right checksum and a right end of the data. A badly damaged archive
+can take a long time on a slow machine.
+
+The DMS "encryption" decrypts every byte with the low byte of a 16-bit key, and the key is then updated from the
+encrypted byte, so it runs through the packed data of all the tracks in the order of the file (the file description
+excepted). The first value of the key (a 16-bit hash of the password) changes only the first 20 bytes or so that are
+decrypted: after them the key depends on the last encrypted bytes only. So the data tell the key: a banner or any block
+before the first disk track synchronizes it, and an archive that begins with disk data needs the 65536 values tried
+for its first track only. The program does not ask for the password and does not give it back: it finds the key, which
+is all that decrypting needs, and shows it, for example
+  note: DMS: encrypted archive: decryption key 0x2A5F found (the checksum of track 0 is right)
+It says when another key gives the right checksum too (the first bytes of the track, up to about 20, are then not
+certain) and when the key fits but the unpacked data do not end where the packed data end (the track is then shown as
+not verified). If no key gives the right checksum an error is reported, and if no track can be verified the archive is
+refused ("This DMS archive is encrypted and its decryption key was not found").
+
+ADF images: the root block, the hash chains, the file headers, the extension blocks and the data blocks are checked.
+An extension block must name the file it belongs to (and be a file block): a block of another file, which has a right
+checksum too, is not used, and a block that a chain reaches twice is a cycle that ends the chain. A bad checksum of the
+root is accepted; a missing root is rebuilt from the headers on the disk; a file with a wrong size gets the size of its
+data blocks; a file whose blocks cannot be read is written with zeros in their place and marked incomplete; a file of
+which nothing can be read is marked unreadable and not written. Files that the tree does not reach go to _RECOVERED;
+data blocks without a header are grouped by the file they name, and a group with a hole in its sequence, or with a short
+block that is not the last, is incomplete.
+
+The root block of an image is looked for in the middle of it (block 880 of a double density disk, 1760 of a high
+density one). If it is not there, the valid root block nearest to the middle is used; a root block whose checksum is
+wrong is accepted when its hash table still points at header blocks. A bootblock that is not DOS (the custom
+bootblocks of games and demos) is accepted when the root block is valid. An image can have any size of 8 blocks or
+more, and a size that is not a multiple of 512 is read with its whole blocks. A disk with neither a root block nor a
+file header is still opened when it holds OFS data blocks with a right checksum (two at least): its files are rebuilt
+from them and go to _RECOVERED.
+
+The "bad sectors" of the summary are the different blocks reported as damaged by the reading of the directory tree
+(a block that several pointers lead to is counted once); the state of the files in _RECOVERED is in the line
+"Recovered".
+
+A DMS archive and its files. Where a track is lost, or is not in the archive, the unpacker writes zeros, and a file
+system cannot tell them from data (an FFS data block has nothing to check). So a data block in such a track counts as
+a block that cannot be read: it is reported, it is one of the bad sectors, and the file is incomplete. A file that
+uses a block (a header, an extension block or a data block) of a track that is not verified, or best effort, is
+unverified: its data are there, but they may be wrong. This holds for the files of the tree, for the files of
+_RECOVERED, for the groups of data blocks and for the files of _RESCUE (section 7).
+
+States shown for a file: ok, incomplete (some blocks cannot be read), unreadable (nothing can be read), unverified (the
+data come from DMS tracks that are not verified, or best effort); the files of _RESCUE (section 7) are found,
+incomplete or unverified. The remarks that follow a path in the listing explain why (size taken from the data blocks,
+recovered from the header, data blocks without a header, data from DMS tracks that are not verified, how a file of
+_RESCUE was found).
+
+
+7. RESCUE: FILES IN THE BLOCKS THAT NOTHING USES (option -r, --rescue)
+----------------------------------------------------------------------
+
+A disk has T blocks of 512 bytes, numbered from 0 (the root block of a standard disk is block 880). N of them are used
+by the file system: the bootblock, the root block, the bitmap blocks, the directories, the headers, the extension
+blocks and the data blocks of the files that the program lists, and the ones that _RECOVERED holds. The other T-N
+blocks should be empty, but a deleted file leaves its blocks as they were, and so does a file that was overwritten in
+part. With the option -r (or --rescue) the program looks at those T-N blocks, and only at those (a block that a file or
+a structure uses is never searched), and shows what it finds in the folder _RESCUE. The summary of the disk has lines
+like these:
+
+  Rescue       : 1509 block(s) that nothing uses, 47 not empty (bitmap: 1503 free, 6 allocated)
+  Found        : 6 file(s) (1 incomplete, 0 unverified), in the folder _RESCUE
+
+A block is "not empty" if it holds more than one byte value. The search works on the unpacked image, so an ADF and the
+DMS archive that holds it give the same result (but see the DMS tracks below); it never writes to the image, and the
+same disk always gives the same files. A disk image that has no Amiga DOS file system (a game disk with its own format,
+or a file system that is not supported) is accepted with -r too (without it, a file that is not a DMS archive is
+refused): the two blocks of the bootblock are N, and the rest is searched as it is.
+
+The map of the blocks. What the file system uses decides which blocks are searched. Two other sources only inform:
+
+  - The allocation bitmap. When it is valid (the root block says so, the bitmap blocks that the disk needs are there
+    with a right checksum, and the blocks that the file system uses are allocated in it) it tells a deleted file, whose
+    blocks are free, from a lost one, whose blocks are still allocated: the remark of a file of _RESCUE says "blocks
+    free in the bitmap", "blocks allocated in the bitmap" or "blocks partly allocated in the bitmap", and the Rescue
+    line counts the blocks by it. The bitmap never takes a block out of the search: a block that is allocated but that
+    nothing uses is where a lost file is. A bitmap that is not valid, or that does not agree with the structures, is
+    not used and nothing is said of it.
+  - The DMS tracks. A track that is lost, or that is not in the archive, is unpacked as zeros: they are missing data,
+    not free blocks. Those blocks are not searched (the line "Not searched" counts them), a deleted file cannot take
+    data from them, and a file that crosses them is incomplete. A track that is not verified, or best effort, may hold
+    wrong data: the files that use it are unverified.
+
+What is found, in this order. Each kind takes the blocks that it uses, so that the next kind does not find them again.
+
+  1. Deleted files whose header block is still there. A file header with a right checksum that no directory reaches,
+     and that _RECOVERED does not hold, gives the name, the date and time, the size and the list of data blocks (the
+     extension blocks too, if they are still there and right). The newest header is served first: if two deleted files
+     name the same block, the block is the newest file's. A data block is used only if nothing else uses it; in OFS it
+     must also name this file and this position, with a right checksum. A block that cannot be used is written as
+     zeros and the file is incomplete (an OFS block that holds less data than it should makes it incomplete too). In
+     FFS a block that holds one byte value only counts as data (a file can hold zeros), but there must be one block
+     that does not: a wiped file is not rescued. A file of which hardly anything is left (less than one block in
+     eight, for a file of more than 16 blocks) is not rescued either.
+  2. OFS data blocks of a file whose header is not there (or does not give the file): the blocks with a right checksum
+     that name the same header block, in the order of their sequence numbers. A hole in the sequence is written as
+     zeros; a file that does not start at the sequence number 1, or has a short block that is not the last one, is
+     incomplete.
+  3. Files that their content shows: they start at the beginning of a block and are in blocks that follow each other.
+
+The names. A deleted file of kind 1 keeps its name (the rules of section 5 apply). Any other file is called
+_<block>.<type>: <block> is the number of the block where the file starts, counted as the disk counts them, with zeros
+in front so that the names sort in the order of the disk (five digits, more for an image of more than 100000 blocks),
+and <type> is the extension that goes with what the content was recognized as, in lower case; if the content is not
+recognized there is no extension and no dot. Examples: _00881.iff, _01234.anim, _01567. The folder is flat (the
+directory that a deleted file was in is not rebuilt) and equal names get ~2, ~3, ... (rule 7 of section 5).
+
+What the content can show (kind 3; the content gives the extension of kind 2 too):
+
+  IFF                  FORM, LIST or CAT, with a size, a type and a first chunk that fit: .iff (.anim for FORM ANIM,
+                       .8svx for 8SVX and 16SV, .smus for SMUS). The chunks must follow each other (an identifier and
+                       a size that fits in what is left of the form) and end where the form ends; a form whose chunks
+                       break before its end, or that has bytes left in it that cannot hold a chunk, is cut there and
+                       is incomplete. The length is the size of the form plus 8.
+  Amiga executable     HUNK_HEADER, the table of the hunk sizes and the hunks (code, data, bss, relocations, symbols,
+                       debug data): .hunk. The last hunk that the file holds must be in the table, a hunk holds no
+                       more than the table gives it, and a relocation names a hunk of the table and a place inside
+                       its own hunk; a file that breaks after a whole hunk is cut there. The length is where the last
+                       hunk ends.
+  LHA archive          entries of header level 0, 1 or 2 (the checksum of the header is checked in level 0 and 1) up
+                       to the byte of 0 that ends the archive: .lha.
+  ProTracker module    the tag at offset 1080 (M.K., M!K!, FLT4, 4CHN, 6CHN, 8CHN, OCTA, CD81) and a header that makes
+                       sense: .mod. The length is what the header, the patterns and the samples add up to.
+  PNG image            the signature, IHDR (width and height not 0, a depth, colour type, compression, filter and
+                       interlace that PNG has), one or more IDAT and IEND without data: .png. Besides the structure
+                       the program checks the CRC of every chunk that is all there, the palette of a palette image
+                       (before the data, a right number of entries) and the image data as a zlib stream: it must be
+                       whole, have a right Adler-32 and unpack to exactly the rows that IHDR says. A file that fails
+                       a check is kept and is unverified (a damaged picture is worth saving); one that is cut is not
+                       judged by its stream; a file without image data is not a PNG.
+  text                 at least 128 bytes of printable ASCII, tabs and line ends (a few Latin-1 letters are fine),
+                       with some variety and mostly letters: .txt. The length is the run of such bytes: the end of
+                       the text is the first byte that is not text.
+
+A file that the content shows but that is cut by the end of the free blocks, by a block that a file uses, or by a
+damage in its own structure, is found as far as it goes and is incomplete. The same happens when its content says that
+it is longer than the blocks that are free.
+
+The files of _RESCUE are listed and tested with one of three states:
+
+  found        the file is whole as far as the program can see: in OFS every block is checked, and a file that the
+               content shows closes (the chunks of an IFF end where the form ends, an LHA archive has its end byte).
+  incomplete   the file is cut, or has holes written as zeros (blocks that cannot be used, blocks of a DMS track that
+               is missing).
+  unverified   the data come from DMS tracks that are not verified, or best effort, or a check that the content has
+               failed (the CRC of a chunk of a PNG, its zlib stream or its palette).
+
+The CRC-32 that the test shows is the one of the file that x writes. The files are counted apart in the final summary
+("N found in the blocks that nothing uses (M incomplete, K unverified)") and never change the exit code: a deleted
+file is not damage.
+
+_RECOVERED and _RESCUE. _RECOVERED is made when the root block is missing or the disk is damaged, and holds every file
+header that the directory tree does not reach (the headers of deleted files too) and the data blocks that name a file.
+On a disk that is not damaged, -r gives the deleted files whose header is still there; on a damaged disk they are
+already in _RECOVERED, and _RESCUE holds what is left. A block is never in both.
+
+Limits. The search helps to find what was lost; it is not a proof of what a file held.
+  - The data blocks of an FFS file say nothing about their file: a block that is free and not empty is taken as it is,
+    so a deleted file whose blocks were reused by other deleted files can hold data of those files (taking the newest
+    header first reduces this, it cannot remove it).
+  - A file found by its content must be in blocks that follow each other. A file that was written in scattered blocks
+    is found cut at the first block that a file uses, or it goes on with whatever data follows in the free blocks.
+  - A file is looked for at the beginning of a block only. A text of less than 128 bytes, and the types that are not
+    in the list above (LZX archives, ZIP, other pictures, compressed or encrypted data) are not found by their
+    content; a deleted file of any kind is found if its header is still there.
+  - At most 65536 files are found, and a limit of work (about eight times the size of the image) ends the search of an
+    image that was made to take long: the summary says that the search was stopped, and what was found is kept.
+
+
+8. BUILDING
+-----------
+
+The source is one file, ADFDMSExtractor.c, written in C89 style: it compiles without warnings with
+"gcc -std=c89 -pedantic", with the extensions that every supported compiler has: a 64-bit integer type (__int64 or
+long long) and vsnprintf. It uses no library but the standard one and the file functions that every platform has (stat,
+mkdir, open, write, utime); on Windows it also includes <windows.h>, only to recognize the reparse points (ADX_NO_WINLINKS
+leaves this out), and on AmigaOS it uses dos.library (SetFileDate) to set the date and time (ADX_NO_FILETIME leaves
+this out).
+
+  Open Watcom (stack: the directory tree is walked recursively, ask for a larger one)
+    DOS32   wcl386 -bt=dos -l=dos32a -ox -k262144 ADFDMSExtractor.c
+    OS/2    wcl386 -bt=os2v2 -l=os2v2 -ox -k262144 ADFDMSExtractor.c
+    Win32   wcl386 -bt=nt -l=nt -ox -k262144 ADFDMSExtractor.c
+    (do not use -za: it hides the functions stat and utime)
+
+  GCC and Clang (-std=c89 or any later standard)
+    gcc   -std=c89 -O2 -o ADFDMSExtractor ADFDMSExtractor.c
+    clang -std=c89 -O2 -o ADFDMSExtractor ADFDMSExtractor.c
+    Windows x86/x64 (MinGW-w64)  i686-w64-mingw32-gcc / x86_64-w64-mingw32-gcc ... -static
+    Windows ARM64 (Clang)        clang --target=aarch64-pc-windows-msvc -O2 ADFDMSExtractor.c
+    Linux x86/x64/ARM32/ARM64    the compiler of the platform, or a cross compiler
+    macOS x64 / ARM64            clang -arch x86_64 / clang -arch arm64
+    AmigaOS m68k                 m68k-amigaos-gcc -std=c89 -O2 -noixemul ADFDMSExtractor.c
+    AmigaOS PowerPC              ppc-amigaos-gcc -std=c89 -O2 ADFDMSExtractor.c
+
+  MSVC (Win32, Win64, ARM64; run from the matching Developer Command Prompt)
+    cl /O2 /W3 ADFDMSExtractor.c
+
+A 64-bit compiler can build the 32-bit or the ARM64 program with the right target option; nothing in the source
+depends on the compiler that makes it. The source needs an int of 32 bits at least; it checks this when it is
+compiled.
+
+Limits: an input of up to 512 MiB is read (all in memory); a DMS archive or ADF image of ordinary size needs a few
+megabytes. A file that is shorter than its size said is read as far as it goes (a note is shown); a read error is not
+taken for the end of the file.
+
+
+9. LICENSE AND SOURCE
+---------------------
+
+ADFDMSExtractor is free software under the MIT License. Copyright (c) 2026 Marco Pistella. The full text of the
+license is in the file LICENSE and at the top of ADFDMSExtractor.c.
+
+The source code and the project (the program, this manual, the changelog and the readme) are available at
+https://github.com/Marco-Pistella/ADFDMSExtractor

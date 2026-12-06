@@ -1,0 +1,227 @@
+ADFDMSExtractor - changelog
+===========================
+
+1.3.3
+-----
+The findings of an independent review of 1.3.2, each of them checked on the code (and, for the speed, measured) before
+anything was changed, and one more that the work on them showed.
+- OFS files that the header says are big and that have few data blocks: 1.3.2 went through every position of the size
+  that the header claims whenever the OFS index had one data block of the file (5000 orphan headers of 60 MiB with one
+  block each: 17 s, against 0.1 s for the same disk in FFS). The positions that the header table gives are read as
+  before; for the others only the blocks that the index (it is sorted by header and sequence number) has for the file are
+  looked at, and all the positions without a block are counted at once. Same result, 0.09 s. The table of pointers of
+  the file now grows with the pointers that the header and its extension blocks really hold: it was as big as the size
+  of the header says (a forged header of 60 MiB made a table of 128000 entries).
+- OFS or FFS: 1.3.2 read the whole disk as OFS when it found one old OFS header with one data block anywhere, even in
+  the free blocks. A disk that is formatted to FFS over an OFS disk (a quick format keeps the old headers and blocks)
+  was then read wrong: its good FFS files were incomplete. Now the files that the tree of directories reaches decide (the
+  format that the files of the live file system show); with a root block and a DOS bootblock and nothing to look at in
+  the tree, the bootblock says. Without a root block the headers that are left are all there is, and the majority decides
+  (a bootblock that says FFS is overruled only if more than half of the headers show OFS blocks; one that says OFS is
+  not; without a DOS bootblock OFS needs at least half). A bootblock that says FFS on a disk whose files are OFS is
+  still read as OFS.
+- Rescue, PNG: the image data are checked as a zlib stream (a small inflater that follows the IDAT chunks, checks the
+  header, the deflate blocks, the Adler-32 and that the stream gives exactly the rows that IHDR says, also for
+  interlaced pictures). Before, a PNG whose IDAT held anything with right CRCs was found. A picture that fails is kept
+  and unverified; one that is cut is not judged by its stream. The palette of a palette image must come before the
+  data, with a right number of entries. The inflater was compared with zlib on thousands of right and wrong streams.
+- _RECOVERED: found by this work, not by the review. The nodes of the directories of _RECOVERED were looked up one by
+  one for every level of every path, and the listing went through all the nodes and files for every directory:
+  60000 orphan directories and 60000 files took 43 s (the cost grew with the square of the number). The lookup is a
+  hash table and every directory keeps the list of its directories and files: 0.3 s. The listing is the same.
+
+1.3.2
+-----
+- The quality of the DMS tracks now reaches every file. Where a track is lost or is not in the archive the unpacker
+  writes zeros, and 1.3.1 used that map only in _RESCUE: a file of the disk, or of _RECOVERED, whose FFS data blocks
+  were in such a track was shown as ok. A data block in those tracks now counts as a block that cannot be read (it is
+  reported, it is one of the bad sectors, the file is incomplete), and a file that uses a block of a track that is not
+  verified, or best effort, has the state unverified (listed, tested and written with the message UNVERIFIED, counted
+  apart in the summaries; the groups of OFS data blocks of _RECOVERED too). The map is made once, after the unpacking,
+  and the ADF reader and the rescue share it; nothing is made for an ADF or for an archive whose tracks are all right.
+- Rescue, Amiga executables: last must be inside the table of hunks (a table of 1 hunk with first = last = 100 was
+  accepted); a hunk may hold no more than the size that the table gives it; a relocation must name a hunk of the table
+  and a place inside its own hunk. A file whose first hunk breaks these rules is not an executable; one that breaks them
+  later is cut after the last whole hunk.
+- Rescue, IFF: a form whose last bytes (one to seven) cannot hold a chunk is no longer taken for complete when the bytes
+  that there are end with the form: it is cut after its last whole chunk.
+- Rescue, PNG: IHDR is checked (width and height not 0, depth, colour type, compression, filter and interlace that PNG
+  has) and is the only one; IEND must have no data and there must be at least one IDAT (a file without image data is not
+  a PNG); the CRC of every chunk that is all there is checked, and a chunk with a wrong CRC is kept and the file is
+  unverified (a damaged picture is worth saving).
+- Rescue, deleted files: a header that gives a big size and few pointers made the search go through all the blocks that
+  the size implies (a program that forges thousands of such headers could make it take very long). Only the pointers
+  that the header has are looked at. The reader of the ADF had the same shape when it recovers files (a disk without a
+  root block, 20000 headers of 60 MiB: 13 s, now 1.3 s): the missing positions are counted at once. The result is the
+  same.
+- Rescue: the extension blocks of a deleted file take part in its classification (the bitmap, the DMS quality): an
+  extension block in a track that is not verified makes the file unverified.
+
+1.3.1
+-----
+- Rescue (-r) and the DMS archives: the blocks of a track that is lost or not in the archive hold zeros that are missing
+  data, not free blocks. They are no longer taken for data (1.3.0 counted an empty block that nothing uses as data of a
+  deleted FFS file, so a file in a missing track could be written as zeros and called found): they are not searched, a
+  deleted file cannot take data from them, and a file that crosses them is incomplete. The summary of the disk has a
+  "Not searched" line with their number.
+- Rescue and the DMS archives: the files that use a track that is not verified, or best effort, have the new state
+  unverified (listed and tested as unverified, written with the message UNVERIFIED, counted apart in the summaries). It
+  does not change the exit code.
+- Rescue and the allocation bitmap: it is read as information when it is valid and agrees with the structures (all the
+  used blocks allocated on a disk that uses few blocks, nine in ten on a bigger one). The Rescue line counts the blocks
+  that nothing uses by it, and the remark of a file says whether its blocks are free (a deleted file) or allocated (a
+  lost file). It never takes a block out of the search.
+- IFF: the chunks of a form are now followed. They must follow each other and end where the form ends; a form whose
+  chunks break before its end (a damaged chunk, a wrong size) is found as far as they hold together and is incomplete,
+  where 1.3.0 trusted the size of the form.
+- Names of _RESCUE: the block number has zeros in front (five digits, more for an image of more than 100000 blocks), so
+  that the names sort in the order of the disk: _00881.iff, _01234.anim, _01567. Amiga executables get the extension
+  .hunk.
+- New: --rescue is the long form of -r. The kinds of file that the content shows are a table of probes: a new one is
+  written and added to the table.
+- The four warnings that GCC gives with -Wconversion on a 32 bit target, in the search of the key of an encrypted DMS
+  archive, are gone (casts of numbers that are always below 65536: nothing changed).
+
+1.3.0
+-----
+- New: option -r searches the blocks that the file system does not use (the T-N blocks of a disk of T blocks, N being
+  the ones that the directory tree, its structures and _RECOVERED use) for deleted, damaged or partial files, and shows
+  what it finds in the folder _RESCUE, listed, tested and extracted like the other files (the e command takes a path in
+  it). It works on an ADF and on the image that a DMS archive holds, OFS and FFS, damaged or not. Without -r nothing
+  changes: no search is made, no _RESCUE appears and the output is the one of 1.2.3.
+- _RESCUE, in this order (each kind takes its blocks, so that the next one does not find them again): a deleted file
+  whose header block is still there keeps its name, date and size and is read through its list of blocks (the newest
+  header first, so that an older file does not get the data of a newer one; in OFS a block must name the file and its
+  position; a block that cannot be used is zeros and the file is incomplete); OFS data blocks without a header are
+  joined by the header block that they name; any other file is found by its content and called _<block>.<type>, with the
+  block where it starts and the extension of its type (_1234.iff, _88.mod, _300: nothing if the type has no extension or
+  the content is not known). The types are IFF (.iff, .anim, .8svx, .smus), Amiga executables, LHA archives (.lha),
+  ProTracker modules (.mod), PNG images (.png) and text (.txt). The length of a file is what its content says, as far as
+  the blocks that follow are free; a file that is cut, or has holes, is incomplete.
+- With -r a disk image that has no Amiga DOS file system (a game disk with its own format) is accepted and its blocks
+  are searched as they are; without -r it is refused as before.
+- The summary of the disk has a Rescue line (T-N blocks, how many are not empty, the files found). The files of _RESCUE
+  have the states found and incomplete, are counted apart in the summaries, and never change the exit code: a deleted
+  file is not damage of the disk. The new section 7 of the manual describes it and its limits.
+- The ADF reader now marks the blocks that the files and structures that it reads use (a map that the walk of the tree
+  and the recovery fill); nothing that it reads, reports or writes without -r changed.
+
+1.2.3
+-----
+- Fixed: the check of the first line of an existing log was too loose. Any digits were taken for the date and the time
+  ("9999-99-99 99:99:99") and any run of digits and dots for the version ("1..2", ".", "1."). The date must now exist
+  (month 1-12, a day that the month has, February 29 only in the leap years of the Gregorian calendar), and so must the
+  time (hour 0-23, minute 0-59, second 0-60: the clock functions can report a leap second); the version must be numbers
+  separated by single dots. Which version it is does not matter, so the logs of earlier releases are still accepted. The
+  message that refuses a file now says "a valid date and time".
+- Documentation: README.md said that links and Windows reparse points are never followed, while the manual (section 5)
+  says, and the program does, that the directory given with -o is the exception: it can be a link. README.md now says
+  the same (the links inside the destination directory are never followed). The description of -l in the manual lists
+  what is checked in the first line of a log.
+- The comment on the check of the first line of a log no longer names a version of the program (it still said 1.2.1).
+
+1.2.2
+-----
+- Fixed: lines of the list of changed names were cut and run into the next one when the Amiga path and the path that was
+  written together were longer than the buffer of the output function (a tree of 64 directories with 30-byte non-ASCII
+  names: 60 rows of 64 were whole, then one line of 36860 characters). The paths are now written as they are, in pieces,
+  with no buffer. The text that out() formats and that still does not fit ends with "..." and a line end, so that it is
+  never cut silently or run into the next line; the messages of error (say_error) have the same buffer (it was 1024
+  characters, so a long path in an error message was cut).
+- Fixed: log_open took a failed positioning at the start for an empty file, and did not check the write of the line end
+  that closes a cut log. Every positioning, read and write of the opening is now checked, and a failure is reported
+  (exit code 5) without writing to the file.
+- Documentation: the lines of the list are never cut.
+
+1.2.1
+-----
+- Fixed: the list of changed names no longer limits the extraction. The Amiga path used to be built in a buffer of 4096
+  characters with the names written as \xHH (four characters for a byte), so a tree of 40 directories with 30-byte
+  non-ASCII names was stopped after 33 levels (exit code 7) although the path to create was about 1250 characters. The
+  Amiga path is now built only when a changed name is recorded, in a block of its own; the only limits left are those of
+  the path that is created.
+- Fixed: undefined behavior with an empty directory: a null pointer plus zero was computed before make_names_unique
+  (build_real, build_rec). A directory with fewer than two items no longer reaches it.
+- Fixed: the check of an existing log file. The first line must now be the complete banner of the program (date, time,
+  name, version, description and line end) and the read and the positioning are checked; a prefix of it is no longer
+  taken for a log. A log whose last line was cut gets a line end before the new lines. The log is a binary file, with
+  CR LF written on DOS, OS/2 and Windows and LF elsewhere. A file that does not exist, or is empty, is a new log.
+- The wrappers of vsnprintf and snprintf, and the function that reports an ADF error, are declared as printf-like, so
+  that the compilers check their formats; no warning is left with GCC and Clang.
+- A guard against an argument that is not there in the option parser and in main (static analysis).
+- Documentation: the check of the directories that are already there is not atomic with the writing (do not extract into a
+  directory that another user or process can change); the format of the first line of a log.
+
+1.2.0
+-----
+- New: the names that the program changed are listed at the end of every command, on the screen and so in the log file:
+  the Amiga path, the path that was written and why (characters replaced, same name as another item of the directory,
+  name taken on the disk). Only the items whose own name changed are listed. The bytes above 0x7E of an Amiga name are
+  shown as \xHH, so the list is plain ASCII.
+- Names have at most 30 characters, the limit of OFS and of the classic FFS of AmigaOS: a Latin-1 letter that becomes two
+  letters, and the "~N" suffixes (also the one of a file that already exists), no longer make a name longer than that;
+  the end of the name is cut. The name of the unpacked image keeps its ".adf".
+- Links: on Windows the reparse points (symbolic links, junctions) are recognized with the Windows API and are never
+  followed or reused (before, only lstat on Unix did that); on AmigaOS an existing directory is not reused, since its
+  soft links cannot be told from directories. Build option ADX_NO_WINLINKS leaves the Windows API out.
+- Log file: it is opened once, for reading and appending, and checked through that opening; a file that exists and
+  cannot be read is refused (before, the check failed open and the append could then succeed); the first line of an
+  existing log must have the date, the time and the name of the program. A write error that happens at the end (the
+  last flush or the close) is reported, with exit code 5; before, it could pass without a message.
+- DMS, NOCOMP and SIMPLE: the repairs of a lost byte and of an extra byte (a run lengthened or shortened, a value
+  inserted) are searched together and applied only if exactly one fits, like the repair of a replaced byte. When the
+  one-byte repairs are several and a correction is then found by the search of wrong bits, the track is shown as not
+  verified. (A lost byte was repaired wrongly in 1 case out of 100, with random data.)
+- Exit code 7 is for the limits of the program only (path of more than about 4000 characters, directories nested more
+  than 64 levels); a path that the system refuses is a write error (code 5) with a note that the path is long. The path of
+  the e command that does not fit gives code 7, not 4.
+- Documentation: the search of the key (up to 65536 keys, all of them in NOCOMP and SIMPLE, the first good one in the other
+  modes), the recognition of DOS\6 and DOS\7 from markers, and the names on AmigaOS are described as they are.
+- Cleaned an assignment that was not used.
+
+1.1.0
+-----
+- Log file (-l): an existing file that is not a log of this program (it does not start with a date and a time) is
+  refused, so that an archive or any other file can never be appended to. Write errors of the log (also at the end)
+  are reported, and the exit code is 5.
+- File creation: a file is created with an exclusive operation (the name is checked and taken in one step), and
+  existing symbolic links are never followed: a link in the way is a taken name and the item gets "~N".
+- Exit code 7 for items that were not processed (path too long, directories nested too deeply); these cases were
+  not reported or were taken for write or memory errors.
+- An input that turns out shorter than its size said is read as far as it goes, with a note; a read error is refused.
+- DOS\6 and DOS\7 (long file names) are recognized and refused with a message instead of being read with the layout of
+  the other file systems. A DMS archive that holds such a disk, or a disk that has no Amiga DOS file system, is not
+  reported as damaged any more.
+- Extension blocks of a file are checked: the owner (and the file type) must be the file being read, and a block that
+  a chain reaches twice ends the chain. A chain that led to a block of another file, or went round in a circle, gave
+  a file that looked complete and had wrong data.
+- Recovered groups of OFS data blocks: a short block that is not the last makes the group incomplete.
+- Bad sectors are counted once for every different block; the state of the recovered files is shown in the line
+  "Recovered".
+- DMS, NOCOMP and SIMPLE: a one-byte repair is applied only if exactly one candidate fits the CRC and the checksum.
+  When several do, none is applied and the report says how many fit (before, the first one found was applied and
+  about one repair in twenty was wrong).
+- DMS: a track whose checksum is right but whose packed-data CRC is wrong (or whose data end inside the track) is
+  reported as not verified, and the archive as damaged; before it was reported as right.
+- DMS, encrypted archives: the key of the first track is searched also when its CRC is wrong; track 80 is decrypted in
+  the layout of 160 half-cylinder tracks, where it is data of the disk.
+- DMS, HEAVY: the symbol of a constant Huffman table must be a valid symbol; otherwise the track is damaged.
+- Documentation: the layout of 160 tracks, hard and soft links, DOS\6/DOS\7 and the case rules of a destination
+  directory that is not empty are described; the source is called C89 style with controlled extensions.
+
+1.0.0
+-----
+- First release.
+- Commands x (extract all), e (extract one item), l (list) and t (test) for Amiga ADF images and DMS archives.
+- Reading engine taken from ADFDMSView 2.4.3: all DMS modes, repair of damaged DMS headers and tracks, search of the
+  key of encrypted archives, OFS and FFS, rebuilt root block, recovery of files that the directory tree does not
+  reach (_RECOVERED), _RECOVERY_REPORT.txt.
+- Source in C89, one file; no Win32 or Far Manager code, no 64-bit printf formats, no stdint.h or stdbool.h.
+- File names that are the same in every environment (ASCII only, device names and invalid characters handled,
+  ~2, ~3, ... for names that clash); nothing already on disk is overwritten.
+- Amiga date and time set on the extracted files and directories.
+- Every step is shown on the standard output; exit codes tell the result.
+- Option -o: directory for the extracted files (created if missing).
+- Option -l: log file with the date and time of every line (appended).
+- The repair and key searches are limited by the number of trials only, never by time, so the result does not depend
+  on the speed of the machine; a dot is shown for every second of calculation.
