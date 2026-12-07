@@ -7234,29 +7234,21 @@ static void print_banner(void)
 static void print_usage(void)
 {
     print_banner();
-    out("Usage:\n");
-    out("  %s x <archive_dms|image_adf> [-o <dir>] [-r] [-l <logfile>]\n", ADX_NAME);
-    out("      extract every file, with its full path, into the current directory (or into <dir>)\n");
-    out("  %s e <archive_dms|image_adf> <path_in_the_archive> [-o <dir>] [-r] [-l <logfile>]\n", ADX_NAME);
-    out("      extract one file (or one directory with everything in it) into the current directory (or into <dir>)\n");
-    out("  %s l <archive_dms|image_adf> [-r] [-l <logfile>]\n", ADX_NAME);
-    out("      list the content\n");
-    out("  %s t <archive_dms|image_adf> [-r] [-l <logfile>]\n", ADX_NAME);
-    out("      test the content (every file is read completely; its CRC-32 is shown)\n");
+    out("Usage: %s <x|e|l|t> <file> [<path>] [-o <dir>] [-r] [-l <log>]\n", ADX_NAME);
+    out("  x  extract everything, with full paths, to the current dir (or <dir>)\n");
+    out("  e  extract only <path>: a file, or a directory with all it contains\n");
+    out("  l  list the content\n");
+    out("  t  test: read every file completely and show its CRC-32\n");
+    out("  <file> is a DMS archive or an ADF image; <path> is used by e only\n");
     out("\n");
-    out("  -o <dir>      directory for the extracted files; it is created if it does not exist\n");
-    out("  -r, --rescue  also search the blocks that nothing uses (deleted, damaged or partial files) and show what is found\n");
-    out("                in the folder %s: a deleted file keeps its name, the other files are called _<block>.<type>\n", NAME_RESCUE);
-    out("  -l <logfile>  also write everything that is shown to this file, every line with date and time\n");
-    out("                (the file is appended to, never overwritten; a file that exists, is not empty and is not a\n");
-    out("                log of this program, or cannot be read, is refused)\n");
+    out("  -o <dir>      folder for the extracted files (created if missing)\n");
+    out("  -r, --rescue  also search unused blocks (deleted, damaged, partial files)\n");
+    out("                and show what is found in the folder %s: a deleted file\n", NAME_RESCUE);
+    out("                keeps its name, the others are called _<block>.<type>\n");
+    out("  -l <log>      also write all output to <log>, each line with date/time.\n");
+    out("                Appended, never overwritten; refused if the file exists, is\n");
+    out("                not empty and is not a log of this program, or is unreadable\n");
     out("\n");
-    out("Everything is written to the standard output, so that one redirection keeps the whole process.\n");
-    out("A dot is shown for every second of calculation while a damaged archive is repaired.\n");
-    out("Exit code: 0 ok, 1 damaged disk or archive, 2 wrong command line, 3 input cannot be opened,\n");
-    out("           4 item not found, 5 write error, 6 not enough memory, 7 items skipped (a path of more than\n");
-    out("           about 4000 characters, or directories nested more than 64 levels).\n");
-    out("The names that differ from the Amiga names are listed at the end of every command (and so in the log).\n");
     out("Project: %s\n", ADX_URL);
 }
 
