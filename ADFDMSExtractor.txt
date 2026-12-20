@@ -179,6 +179,12 @@ always written whole, however long the paths are: the Amiga path of a tree of 64
 non-ASCII letters has about 7700 characters, and it has no limit of its own (the limits of section 5 are those of the
 path that is created).
 
+The text that the program shows is made for a screen of 80 columns: no line of the help, of the summaries and of the
+messages is longer than 79 characters (the last column stays free, because a line that fills it makes some consoles
+add an empty line). A long message goes on in the next lines, indented under its text; the remark of a file in the
+listing is written under the line of the file. The only lines that can be longer are the ones that hold a path: a
+path is never cut, and the screen goes on to the next line by itself. The same lines are written to the log file.
+
 Nothing is ever overwritten. A file is created with an operation that fails if the name is taken, so a file that
 appears between the check and the creation is not overwritten either. If a file or directory with the name to write
 already exists (from a previous run, a link, or a name that the system keeps equal in a way the rules above do not
@@ -308,7 +314,7 @@ _RECOVERED, for the groups of data blocks and for the files of _RESCUE (section 
 
 States shown for a file: ok, incomplete (some blocks cannot be read), unreadable (nothing can be read), unverified (the
 data come from DMS tracks that are not verified, or best effort); the files of _RESCUE (section 7) are found,
-incomplete or unverified. The remarks that follow a path in the listing explain why (size taken from the data blocks,
+incomplete or unverified. The remarks that follow a path in the listing (on the line under it) explain why (size taken from the data blocks,
 recovered from the header, data blocks without a header, data from DMS tracks that are not verified, how a file of
 _RESCUE was found).
 
@@ -324,7 +330,8 @@ part. With the option -r (or --rescue) the program looks at those T-N blocks, an
 a structure uses is never searched), and shows what it finds in the folder _RESCUE. The summary of the disk has lines
 like these:
 
-  Rescue       : 1509 block(s) that nothing uses, 47 not empty (bitmap: 1503 free, 6 allocated)
+  Rescue       : 1509 block(s) that nothing uses, 47 not empty
+                 (bitmap: 1503 free, 6 allocated)
   Found        : 6 file(s) (1 incomplete, 0 unverified), in the folder _RESCUE
 
 A block is "not empty" if it holds more than one byte value. The search works on the unpacked image, so an ADF and the

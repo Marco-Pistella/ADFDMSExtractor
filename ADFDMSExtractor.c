@@ -5551,6 +5551,7 @@ static int g_log_bol = 1;                       /* the next character of the log
 static int g_log_failed;                        /* a write to the log file failed: nothing more is written to it */
 static int g_log_failed_said;                   /* the failure was reported */
 static int g_dots_open;                         /* progress dots were written and the line is not closed */
+static unsigned g_dots_col;                     /* the dots on the line that is not closed (at most ADX_COLS) */
 static int g_progress_on;                       /* adx_progress writes dots */
 static clock_t g_dot_clock;                     /* the clock at the last dot */
 
@@ -5597,6 +5598,7 @@ static void out_text(const char *s)
 {
     if (g_dots_open) {
         g_dots_open = 0;
+        g_dots_col = 0;
         out_raw("\n");
     }
     out_raw(s);
@@ -5620,6 +5622,103 @@ static void out(const char *fmt, ...)
     va_end(ap);
     if (r < 0 || (size_t)r >= sizeof(buf)) strcpy(buf + sizeof(buf) - 5, "...\n");
     out_text(buf);
+}
+
+/* The screen is 80 columns wide and the last one is left free: a line that fills it makes some consoles add an empty line */
+#define ADX_COLS 79
+
+/* n bytes of s as they are (out_text takes a string that ends with a zero byte, so a long piece goes in parts) */
+static void out_part(const char *s, size_t n)
+{
+    char b[256];
+    while (n > 0) {
+        size_t k = n < sizeof(b) - 1 ? n : sizeof(b) - 1;
+        memcpy(b, s, k);
+        b[k] = 0;
+        out_text(b);
+        s += k;
+        n -= k;
+    }
+}
+
+/* Text in lines of at most ADX_COLS columns, with a hanging indent: first begins the first line and next every other line.
+ * The text is broken where it has spaces (fields == 0) or only where it has two or more of them (fields == 1: a single
+ * space belongs to a name and a name is never cut). A word or a field that is longer than a line stays whole on its own
+ * line (a path is written as it is, the screen goes on to the next line by itself). The line end is added here. */
+static void out_fill(const char *first, const char *next, int fields, const char *text)
+{
+    const size_t minrun = fields ? 2 : 1;
+    size_t col = strlen(first);
+    int words = 0, lead = 1;
+    const char *p = text;
+
+    out_text(first);
+    while (*p) {
+        const char *s0 = p, *t;
+        size_t seplen, toklen;
+        while (*p == ' ') p++;
+        seplen = (size_t)(p - s0);
+        if (seplen < minrun) {                                  /* a single space of a field is part of the field */
+            p = s0;
+            seplen = 0;
+        }
+        t = p;
+        for (;;) {
+            const char *q;
+            while (*p && *p != ' ') p++;
+            if (!*p) break;
+            q = p;
+            while (*q == ' ') q++;
+            if ((size_t)(q - p) >= minrun) break;
+            p = q;
+        }
+        toklen = (size_t)(p - t);
+        if (toklen == 0) break;                                 /* only spaces are left */
+        if (words && col + seplen + toklen > ADX_COLS) {
+            out_text("\n");
+            out_text(next);
+            col = strlen(next);
+            words = 0;
+            seplen = 0;
+        } else if (!words && !lead) {
+            seplen = 0;
+        }
+        if (seplen) {
+            out_part(s0, seplen);
+            col += seplen;
+        }
+        out_part(t, toklen);
+        col += toklen;
+        words = 1;
+        lead = 0;
+    }
+    out_text("\n");
+}
+
+/* out_fill with a format; a text that does not fit the buffer ends with "..." */
+static void out_fillf(const char *first, const char *next, int fields, const char *fmt, ...) PRINTF_LIKE(4, 5);
+static void out_fillf(const char *first, const char *next, int fields, const char *fmt, ...)
+{
+    static char buf[2 * PATH_BUF + 1024];
+    va_list ap;
+    int r;
+    va_start(ap, fmt);
+    r = adx_vsnprintf(buf, sizeof(buf), fmt, ap);
+    va_end(ap);
+    if (r < 0 || (size_t)r >= sizeof(buf)) strcpy(buf + sizeof(buf) - 4, "...");
+    out_fill(first, next, fields, buf);
+}
+
+/* Adds formatted text to the end of the string buf (of cap bytes); what does not fit is cut */
+static void sapp(char *buf, size_t cap, const char *fmt, ...) PRINTF_LIKE(3, 4);
+static void sapp(char *buf, size_t cap, const char *fmt, ...)
+{
+    size_t n = strlen(buf);
+    va_list ap;
+    if (n + 1 >= cap) return;
+    va_start(ap, fmt);
+    adx_vsnprintf(buf + n, cap - n, fmt, ap);
+    va_end(ap);
 }
 
 /* Closes the log file; a write that fails at the end (a full disk) is reported too, if it was not already */
@@ -5705,8 +5804,8 @@ static int log_open(const char *name, int *code)
     int last = '\n';
 
     if (!f) {
-        out("ERROR: cannot open the log file \"%s\" for reading and appending (a file that cannot be read cannot be shown "
-            "to be a log of this program)\n", name);
+        out_fillf("ERROR: ", "       ", 0, "cannot open the log file \"%s\" for reading and appending (a file that "
+                  "cannot be read cannot be shown to be a log of this program)", name);
         *code = RC_WRITE;
         return 0;
     }
@@ -5715,8 +5814,8 @@ static int log_open(const char *name, int *code)
     if (ferror(f)) goto unreadable;
     if (n > 0 && !log_header_ok(b, n)) {
         fclose(f);
-        out("ERROR: the log file \"%s\" exists and is not a log of this program (its first line is not the banner of the program "
-            "with a valid date and time): choose another name\n", name);
+        out_fillf("ERROR: ", "       ", 0, "the log file \"%s\" exists and is not a log of this program (its first "
+                  "line is not the banner of the program with a valid date and time): choose another name", name);
         *code = RC_USAGE;
         return 0;
     }
@@ -5728,7 +5827,7 @@ static int log_open(const char *name, int *code)
     if (fseek(f, 0L, SEEK_END) != 0) goto unreadable;
     if (last != '\n' && (fputs(ADX_LOG_EOL, f) < 0 || fflush(f) != 0)) {      /* a log that was cut: its last line is closed */
         fclose(f);
-        out("ERROR: cannot write to the log file \"%s\"\n", name);
+        out_fillf("ERROR: ", "       ", 0, "cannot write to the log file \"%s\"", name);
         *code = RC_WRITE;
         return 0;
     }
@@ -5737,7 +5836,7 @@ static int log_open(const char *name, int *code)
 
 unreadable:
     fclose(f);
-    out("ERROR: cannot read the log file \"%s\" to check it\n", name);
+    out_fillf("ERROR: ", "       ", 0, "cannot read the log file \"%s\" to check it", name);
     *code = RC_WRITE;
     return 0;
 }
@@ -5750,14 +5849,26 @@ static void adx_progress(void)
     now = clock();
     if ((unsigned long)(now - g_dot_clock) < (unsigned long)CLOCKS_PER_SEC) return;
     g_dot_clock = now;
+    if (g_dots_open && g_dots_col >= ADX_COLS) {                          /* a long repair: the dots go on the next line */
+        out_raw("\n");
+        g_dots_col = 0;
+    }
     out_raw(".");
+    g_dots_col++;
     g_dots_open = 1;
     out_flush();
 }
 
 static void live_log(int level, const char *text)
 {
-    out("  | %s%s\n", level == 1 ? "ERROR: " : (level == 2 ? "note: " : ""), text);
+    const char *first = level == 1 ? "  | ERROR: " : (level == 2 ? "  | note: " : "  | ");
+    char next[64];
+    size_t n = strlen(first) + strspn(text, " ");              /* the lines that go on are indented under the text */
+    if (n > sizeof(next) - 1) n = sizeof(next) - 1;
+    memset(next, ' ', n);
+    next[2] = '|';
+    next[n] = 0;
+    out_fillf(first, next, 0, "%s", text);
 }
 
 static void say_error(const char *fmt, ...) PRINTF_LIKE(1, 2);
@@ -5770,9 +5881,7 @@ static void say_error(const char *fmt, ...)
     r = adx_vsnprintf(buf, sizeof(buf), fmt, ap);
     va_end(ap);
     if (r < 0 || (size_t)r >= sizeof(buf)) strcpy(buf + sizeof(buf) - 4, "...");
-    out_text("ERROR: ");
-    out_text(buf);
-    out_text("\n");
+    out_fill("ERROR: ", "       ", 0, buf);
     out_flush();
 }
 
@@ -6286,8 +6395,8 @@ static u8 *read_whole_file(const char *name, size_t *out_size, int *why)
     fclose(f);
     if (got < 56) { free(buf); *why = REFUSE_READ; return NULL; }
     if (got < total)
-        out("note: the file is shorter than its size said (%lu of %lu bytes could be read): it is used as it is\n",
-            (unsigned long)got, (unsigned long)total);
+        out_fillf("note: ", "      ", 0, "the file is shorter than its size said (%lu of %lu bytes could be read): it "
+                  "is used as it is", (unsigned long)got, (unsigned long)total);
     *out_size = got;
     return buf;
 }
@@ -6526,19 +6635,23 @@ static const char *refuse_text(int why)
 }
 
 /* What the readers found, as a few lines */
+#define INFO_INDENT "               "                        /* under the text of "Container    : " */
 static void print_disk_info(const AdxDisk *dk)
 {
-    out("Container    : %s", dk->is_dms ? "DMS archive" : "ADF image");
+    char t[512];
+    t[0] = 0;
+    sapp(t, sizeof(t), "%s", dk->is_dms ? "DMS archive" : "ADF image");
     if (dk->is_dms) {
-        out(", mode %s", dk->dms.mode ? dk->dms.mode : "unknown");
-        if (dk->dms.hdr_ok) out(", made with DMS %u.%02u", dk->dms.version / 100, dk->dms.version % 100);
-        if (dk->dms.encrypted) out(", encrypted");
+        sapp(t, sizeof(t), ", mode %s", dk->dms.mode ? dk->dms.mode : "unknown");
+        if (dk->dms.hdr_ok) sapp(t, sizeof(t), ", made with DMS %u.%02u", dk->dms.version / 100, dk->dms.version % 100);
+        if (dk->dms.encrypted) sapp(t, sizeof(t), ", encrypted");
     }
-    out("\n");
+    out_fill("Container    : ", INFO_INDENT, 0, t);
     if (dk->adf_ok)
-        out("File system  : Amiga %s%s\n", dk->adf.is_ffs ? "FFS" : "OFS", dk->adf.boot_ok ? "" : " (non-DOS bootblock)");
+        out_fillf("File system  : ", INFO_INDENT, 0, "Amiga %s%s", dk->adf.is_ffs ? "FFS" : "OFS",
+                  dk->adf.boot_ok ? "" : " (non-DOS bootblock)");
     else if (g_adf_lnfs)
-        out("File system  : Amiga with long file names (DOS\\6, DOS\\7): not supported\n");
+        out_fill("File system  : ", INFO_INDENT, 0, "Amiga with long file names (DOS\\6, DOS\\7): not supported");
     else
         out("File system  : not recognized\n");
     out("Capacity     : %lu KB (%lu bytes)\n", (unsigned long)(dk->image_size / 1024), (unsigned long)dk->image_size);
@@ -6554,17 +6667,18 @@ static void print_disk_info(const AdxDisk *dk)
         out("Root block   : no readable DOS file system\n");
     }
     if (dk->is_dms) {
-        out("DMS tracks   : %u right, %u repaired, %u not verified, %u best effort, %u lost, %u absent\n",
-               dk->dms.n_ok, dk->dms.n_repaired, dk->dms.n_unverified, dk->dms.n_best, dk->dms.n_lost, dk->dms.n_absent);
+        out_fillf("DMS tracks   : ", INFO_INDENT, 0, "%u right, %u repaired, %u not verified, %u best effort, %u lost, %u absent",
+                  dk->dms.n_ok, dk->dms.n_repaired, dk->dms.n_unverified, dk->dms.n_best, dk->dms.n_lost, dk->dms.n_absent);
         if (dk->dms.hdr_repaired) out("DMS headers  : %u repaired\n", dk->dms.hdr_repaired);
     }
     out("Bad sectors  : %u\n", dk->bad_sectors);
-    out("Bad tracks   : %u%s%s\n", dk->total_bad_tracks, dk->total_bad_tracks ? ": " : "",
-           dk->total_bad_tracks ? dk->bad_summary : "");
+    out_fillf("Bad tracks   : ", INFO_INDENT, 0, "%u%s%s", dk->total_bad_tracks, dk->total_bad_tracks ? ": " : "",
+              dk->total_bad_tracks ? dk->bad_summary : "");
     if (dk->adf_ok && (dk->adf.nrfile || dk->adf.nrdata))
-        out("Recovered    : files: %lu (%u incomplete, %u unreadable), block groups: %lu (%u incomplete), in the folder %s\n",
-            (unsigned long)dk->adf.nrfile, dk->rec_part, dk->rec_lost, (unsigned long)dk->adf.nrdata, dk->grp_part,
-            NAME_RECOVERED);
+        out_fillf("Recovered    : ", INFO_INDENT, 0,
+                  "files: %lu (%u incomplete, %u unreadable), block groups: %lu (%u incomplete), in the folder %s",
+                  (unsigned long)dk->adf.nrfile, dk->rec_part, dk->rec_lost, (unsigned long)dk->adf.nrdata, dk->grp_part,
+                  NAME_RECOVERED);
     if (dk->adf_ok && (dk->adf.n_part || dk->adf.n_lost))
         out("Incomplete   : %u incomplete, %u unreadable\n", dk->adf.n_part, dk->adf.n_lost);
     if (g_opt_rescue) {
@@ -6575,14 +6689,21 @@ static void print_disk_info(const AdxDisk *dk)
             if (r->ent[i].flags & AI_PARTIAL) part++;
             else if (r->ent[i].flags & AI_UNSURE) unsure++;
         }
-        out("Rescue       : %lu block(s) that nothing uses, %lu not empty", (unsigned long)(r->nblk - r->n_used - r->n_missing),
-            (unsigned long)r->n_free_data);
-        if (r->bm_known) out(" (bitmap: %lu free, %lu allocated)", (unsigned long)r->n_bm_free, (unsigned long)r->n_bm_alloc);
-        out("\n");
-        if (r->n_missing) out("Not searched  : %lu block(s) in DMS tracks that are lost or not in the archive\n", (unsigned long)r->n_missing);
-        if (r->n) out("Found        : %lu file(s) (%u incomplete, %u unverified), in the folder %s\n", (unsigned long)r->n, part, unsure, NAME_RESCUE);
+        t[0] = 0;
+        sapp(t, sizeof(t), "%lu block(s) that nothing uses, %lu not empty", (unsigned long)(r->nblk - r->n_used - r->n_missing),
+             (unsigned long)r->n_free_data);
+        out_fill("Rescue       : ", INFO_INDENT, 0, t);
+        if (r->bm_known)
+            out_fillf(INFO_INDENT, INFO_INDENT, 0, "(bitmap: %lu free, %lu allocated)", (unsigned long)r->n_bm_free,
+                      (unsigned long)r->n_bm_alloc);
+        if (r->n_missing)
+            out_fillf("Not searched  : ", INFO_INDENT, 0, "%lu block(s) in DMS tracks that are lost or not in the archive",
+                      (unsigned long)r->n_missing);
+        if (r->n)
+            out_fillf("Found        : ", INFO_INDENT, 0, "%lu file(s) (%u incomplete, %u unverified), in the folder %s",
+                      (unsigned long)r->n, part, unsure, NAME_RESCUE);
         else out("Found        : nothing\n");
-        if (r->capped) out("note: the search was stopped before the end (too many files or too much work)\n");
+        if (r->capped) out_fill("note: ", "      ", 0, "the search was stopped before the end (too many files or too much work)");
     }
     out("State        : %s\n", dk->damaged ? "DAMAGED" : (dk->adf_ok ? "intact" : "intact (no Amiga DOS file system to read)"));
     out_flush();
@@ -6951,15 +7072,14 @@ static void print_name_changes(void)
 {
     unsigned i;
     if (g_nchg == 0 && !g_chg_lost) return;
-    out("\nNames that differ from the Amiga names: %u%s\n", g_nchg,
-        g_chg_lost ? " (the list is incomplete: not enough memory)" : "");
+    out("\n");
+    out_fillf("", "  ", 0, "Names that differ from the Amiga names: %u%s", g_nchg,
+              g_chg_lost ? " (the list is incomplete: not enough memory)" : "");
     for (i = 0; i < g_nchg; i++) {
         unsigned w = g_chg[i].why;
-        out_text("  ");                                        /* the paths are written as they are: they can be thousands of characters */
-        out_text(g_chg[i].from);
-        out_text("  ->  ");
-        out_text(g_chg[i].to);
-        out("  (%s%s%s%s%s)\n", (w & WHY_CHARS) ? "characters replaced" : "",
+        /* the paths are never cut (a path can be thousands of characters); the line goes on where there are two spaces */
+        out_fillf("  ", "      ", 1, "%s  ->  %s  (%s%s%s%s%s)", g_chg[i].from, g_chg[i].to,
+            (w & WHY_CHARS) ? "characters replaced" : "",
             ((w & WHY_CHARS) && (w & ~(unsigned)WHY_CHARS)) ? ", " : "",
             (w & WHY_UNIQUE) ? "same name as another item of the directory" : "",
             ((w & WHY_UNIQUE) && (w & WHY_TAKEN)) ? ", " : "", (w & WHY_TAKEN) ? "name taken on the disk" : "");
@@ -7068,18 +7188,20 @@ static void process_item(AdxDisk *dk, const AdxItem *it, int act, int depth, Adx
     if (is_virtual_kind(it->kind) && act == ACT_TEST) {
         /* nothing to test: the unpacked image and the report are produced by the readers */
     } else if (is_virtual_kind(it->kind) && act == ACT_XALL && !(it->kind == EK_IMAGE && !dk->adf_ok)) {
-        out("  skip  %s  (virtual item: extract it with the e command)\n", g_rel);
+        out_fillf("  skip  ", "      ", 1, "%s  (virtual item: extract it with the e command)", g_rel);
         st->skipped++;
     } else if (act == ACT_LIST) {
         char date[32], note[160];
         item_note(it, note, sizeof(note));
         format_date(it, date);
         if (dir) {
-            out("%-4s %10s  %s  %-10s  %s%s\n", "dir", "", date, "", g_rel, note);
+            out("%-4s %10s  %s  %-10s  %s\n", "dir", "", date, "", g_rel);
+            if (note[0]) out_fill("      ", "       ", 0, note + 2);
             st->dirs++;
         } else {
-            out("%-4s %10lu  %s  %-10s  %s%s\n", is_virtual_kind(it->kind) ? "virt" : "file", (unsigned long)it->size, date,
-                   state_text(it), g_rel, note);
+            out("%-4s %10lu  %s  %-10s  %s\n", is_virtual_kind(it->kind) ? "virt" : "file", (unsigned long)it->size, date,
+                   state_text(it), g_rel);
+            if (note[0]) out_fill("      ", "       ", 0, note + 2);
             if (is_rescue_kind(it->kind)) {                     /* found in the blocks that nothing uses: not damage of the disk */
                 st->files++;
                 st->bytes += it->size;
@@ -7114,10 +7236,8 @@ static void process_item(AdxDisk *dk, const AdxItem *it, int act, int depth, Adx
                 st->failed++;
                 rc_raise(RC_WRITE);
             } else {
-                out("  dir   %s", g_rel);
-                if (strcmp(g_rel, g_out) != 0) out("  -> %s%s", g_out, reuse ? "  (exists, used)" : "");
-                else if (reuse) out("  (exists, used)");
-                out("\n");
+                out_fillf("  dir   ", "      ", 1, "%s%s%s%s", g_rel, strcmp(g_rel, g_out) != 0 ? "  -> " : "",
+                          strcmp(g_rel, g_out) != 0 ? g_out : "", reuse ? "  (exists, used)" : "");
                 if (renamed) st->renamed++;
                 st->dirs++;
                 out_flush();
@@ -7157,7 +7277,7 @@ static void process_item(AdxDisk *dk, const AdxItem *it, int act, int depth, Adx
                 else st->ok++;
             }
         } else if (rc < 0) {
-            out("  file  %s  LOST: nothing of the file can be read, not written\n", g_rel);
+            out_fillf("  file  ", "      ", 1, "%s  LOST: nothing of the file can be read, not written", g_rel);
             st->lost++;
         } else {
             int renamed = 0, ok;
@@ -7167,15 +7287,16 @@ static void process_item(AdxDisk *dk, const AdxItem *it, int act, int depth, Adx
                 st->failed++;
                 rc_raise(RC_WRITE);
             } else {
+                int differs;
                 set_item_time(g_out, it);
-                out("  file  %s  (%lu bytes)  %s", g_rel, (unsigned long)size,
+                differs = strcmp(g_rel, g_out) != 0;
+                out_fillf("  file  ", "      ", 1, "%s  (%lu bytes)  %s%s%s%s", g_rel, (unsigned long)size,
                        is_rescue_kind(it->kind)
                            ? (rc == 1 ? "INCOMPLETE: cut, or with holes written as zeros"
                                       : ((it->flags & AI_UNSURE) ? "UNVERIFIED: some data come from DMS tracks that are not verified" : "found"))
                            : (rc == 1 ? "INCOMPLETE: blocks that could not be read were written as zeros"
-                                      : ((it->flags & AI_UNSURE) ? "UNVERIFIED: some data come from DMS tracks that are not verified" : "ok")));
-                if (strcmp(g_rel, g_out) != 0) out("  -> %s%s", g_out, renamed ? "  (the name was taken)" : "");
-                out("\n");
+                                      : ((it->flags & AI_UNSURE) ? "UNVERIFIED: some data come from DMS tracks that are not verified" : "ok")),
+                       differs ? "  -> " : "", differs ? g_out : "", differs && renamed ? "  (the name was taken)" : "");
                 note_change(it, depth, path_base(g_out), renamed, g_out + g_out_skip);
                 st->files++;
                 st->bytes += (unsigned long)size;
@@ -7234,21 +7355,40 @@ static void print_banner(void)
 static void print_usage(void)
 {
     print_banner();
-    out("Usage: %s <x|e|l|t> <file> [<path>] [-o <dir>] [-r] [-l <log>]\n", ADX_NAME);
-    out("  x  extract everything, with full paths, to the current dir (or <dir>)\n");
-    out("  e  extract only <path>: a file, or a directory with all it contains\n");
-    out("  l  list the content\n");
-    out("  t  test: read every file completely and show its CRC-32\n");
-    out("  <file> is a DMS archive or an ADF image; <path> is used by e only\n");
+    out("Usage:\n");
+    out("  %s x <archive_dms|image_adf> [-o <dir>] [-r] [-l <logfile>]\n", ADX_NAME);
+    out("      extract every file, with its full path, into the current directory\n");
+    out("      (or into <dir>)\n");
+    out("  %s e <archive_dms|image_adf> <path_in_the_archive>\n", ADX_NAME);
+    out("                    [-o <dir>] [-r] [-l <logfile>]\n");
+    out("      extract one file (or one directory with everything in it) into the\n");
+    out("      current directory (or into <dir>)\n");
+    out("  %s l <archive_dms|image_adf> [-r] [-l <logfile>]\n", ADX_NAME);
+    out("      list the content\n");
+    out("  %s t <archive_dms|image_adf> [-r] [-l <logfile>]\n", ADX_NAME);
+    out("      test the content (every file is read completely; its CRC-32 is shown)\n");
     out("\n");
-    out("  -o <dir>      folder for the extracted files (created if missing)\n");
-    out("  -r, --rescue  also search unused blocks (deleted, damaged, partial files)\n");
-    out("                and show what is found in the folder %s: a deleted file\n", NAME_RESCUE);
-    out("                keeps its name, the others are called _<block>.<type>\n");
-    out("  -l <log>      also write all output to <log>, each line with date/time.\n");
-    out("                Appended, never overwritten; refused if the file exists, is\n");
-    out("                not empty and is not a log of this program, or is unreadable\n");
+    out("  -o <dir>      directory for the extracted files; it is created if it does\n");
+    out("                not exist\n");
+    out("  -r, --rescue  also search the blocks that nothing uses (deleted, damaged or\n");
+    out("                partial files) and show what is found in the folder %s:\n", NAME_RESCUE);
+    out("                a deleted file keeps its name, the other files are called\n");
+    out("                _<block>.<type>\n");
+    out("  -l <logfile>  also write everything that is shown to this file, every line\n");
+    out("                with date and time (the file is appended to, never\n");
+    out("                overwritten; a file that exists, is not empty and is not a\n");
+    out("                log of this program, or cannot be read, is refused)\n");
     out("\n");
+    out("Everything is written to the standard output, so that one redirection keeps\n");
+    out("the whole process.\n");
+    out("A dot is shown for every second of calculation while a damaged archive is\n");
+    out("repaired.\n");
+    out("Exit code: 0 ok, 1 damaged disk or archive, 2 wrong command line,\n");
+    out("           3 input cannot be opened, 4 item not found, 5 write error,\n");
+    out("           6 not enough memory, 7 items skipped (a path of more than about\n");
+    out("           4000 characters, or directories nested more than 64 levels).\n");
+    out("The names that differ from the Amiga names are listed at the end of every\n");
+    out("command (and so in the log).\n");
     out("Project: %s\n", ADX_URL);
 }
 
@@ -7285,10 +7425,10 @@ static AdxDisk *open_input(const char *name)
         const char *reason = g_adf_lnfs ? "the long file name file system (DOS\\6, DOS\\7) is not supported"
                                         : "no Amiga DOS file system was found";
         if (dk->is_dms)
-            out("note: %s: only the unpacked disk image%s is available\n", reason,
-                g_opt_rescue ? " and what the search of the blocks (option -r) finds" : "");
+            out_fillf("note: ", "      ", 0, "%s: only the unpacked disk image%s is available", reason,
+                      g_opt_rescue ? " and what the search of the blocks (option -r) finds" : "");
         else
-            out("note: %s: only what the search of the blocks (option -r) finds is available\n", reason);
+            out_fillf("note: ", "      ", 0, "%s: only what the search of the blocks (option -r) finds is available", reason);
     }
     return dk;
 }
@@ -7309,11 +7449,16 @@ static void cmd_list(AdxDisk *dk)
     g_out[0] = 0;
     walk_dir(dk, EK_DIR, root_id(dk), 1, 0, ACT_LIST, &st);
     print_name_changes();
-    out("\n%u file(s), %u director%s, %lu bytes; %u incomplete, %u unreadable", st.files, st.dirs,
-           st.dirs == 1 ? "y" : "ies", st.bytes, st.partial, st.lost);
-    if (st.unsure) out(", %u unverified", st.unsure);
-    if (st.resc) out("; %u found in the blocks that nothing uses (%u incomplete, %u unverified)", st.resc, st.resc_part, st.resc_unsure);
-    out("\n");
+    {
+        char t[512];
+        t[0] = 0;
+        sapp(t, sizeof(t), "%u file(s), %u director%s, %lu bytes; %u incomplete, %u unreadable", st.files, st.dirs,
+             st.dirs == 1 ? "y" : "ies", st.bytes, st.partial, st.lost);
+        if (st.unsure) sapp(t, sizeof(t), ", %u unverified", st.unsure);
+        if (st.resc) sapp(t, sizeof(t), "; %u found in the blocks that nothing uses (%u incomplete, %u unverified)", st.resc, st.resc_part, st.resc_unsure);
+        out("\n");
+        out_fill("", "  ", 0, t);
+    }
     if (st.partial || st.lost) rc_raise(RC_DAMAGE);
 }
 
@@ -7327,12 +7472,17 @@ static void cmd_test(AdxDisk *dk)
     g_out[0] = 0;
     walk_dir(dk, EK_DIR, root_id(dk), 1, 0, ACT_TEST, &st);
     print_name_changes();
-    out("\nTested %u file(s) in %u director%s, %lu bytes: %u ok, %u incomplete, %u unreadable",
-           st.files + st.lost, st.dirs, st.dirs == 1 ? "y" : "ies", st.bytes, st.ok, st.partial, st.lost);
-    if (st.unsure) out(", %u unverified", st.unsure);
-    if (st.failed) out(", %u not tested", st.failed);
-    if (st.resc) out("; %u found in the blocks that nothing uses (%u incomplete, %u unverified)", st.resc, st.resc_part, st.resc_unsure);
-    out("\n");
+    {
+        char t[512];
+        t[0] = 0;
+        sapp(t, sizeof(t), "Tested %u file(s) in %u director%s, %lu bytes: %u ok, %u incomplete, %u unreadable",
+             st.files + st.lost, st.dirs, st.dirs == 1 ? "y" : "ies", st.bytes, st.ok, st.partial, st.lost);
+        if (st.unsure) sapp(t, sizeof(t), ", %u unverified", st.unsure);
+        if (st.failed) sapp(t, sizeof(t), ", %u not tested", st.failed);
+        if (st.resc) sapp(t, sizeof(t), "; %u found in the blocks that nothing uses (%u incomplete, %u unverified)", st.resc, st.resc_part, st.resc_unsure);
+        out("\n");
+        out_fill("", "  ", 0, t);
+    }
     if (st.partial || st.lost) rc_raise(RC_DAMAGE);
     out("Result: %s\n", g_rc == RC_OK ? "OK" : "PROBLEMS FOUND (see the lines above)");
 }
@@ -7340,13 +7490,18 @@ static void cmd_test(AdxDisk *dk)
 static void print_extract_summary(const AdxStats *st)
 {
     print_name_changes();
-    out("\nWritten: %u file(s), %u director%s, %lu bytes; %u incomplete, %u unreadable (not written), %u failed",
-           st->files, st->dirs, st->dirs == 1 ? "y" : "ies", st->bytes, st->partial, st->lost, st->failed);
-    if (st->unsure) out("; %u unverified (some data come from DMS tracks that are not verified)", st->unsure);
-    if (st->renamed) out("; %u renamed because the name was taken", st->renamed);
-    if (st->skipped) out("; %u virtual item(s) skipped", st->skipped);
-    if (st->resc) out("; %u found in the blocks that nothing uses (%u incomplete, %u unverified)", st->resc, st->resc_part, st->resc_unsure);
-    out("\n");
+    {
+        char t[640];
+        t[0] = 0;
+        sapp(t, sizeof(t), "Written: %u file(s), %u director%s, %lu bytes; %u incomplete, %u unreadable (not written), %u failed",
+             st->files, st->dirs, st->dirs == 1 ? "y" : "ies", st->bytes, st->partial, st->lost, st->failed);
+        if (st->unsure) sapp(t, sizeof(t), "; %u unverified (some data come from DMS tracks that are not verified)", st->unsure);
+        if (st->renamed) sapp(t, sizeof(t), "; %u renamed because the name was taken", st->renamed);
+        if (st->skipped) sapp(t, sizeof(t), "; %u virtual item(s) skipped", st->skipped);
+        if (st->resc) sapp(t, sizeof(t), "; %u found in the blocks that nothing uses (%u incomplete, %u unverified)", st->resc, st->resc_part, st->resc_unsure);
+        out("\n");
+        out_fill("", "  ", 0, t);
+    }
     if (st->partial || st->lost) rc_raise(RC_DAMAGE);
 }
 
@@ -7367,7 +7522,8 @@ static void cmd_extract_all(AdxDisk *dk, const char *outdir)
 {
     AdxStats st;
     memset(&st, 0, sizeof(st));
-    out("\nExtracting into %s ...\n", outdir ? outdir : "the current directory");
+    out("\n");
+    out_fillf("", "  ", 0, "Extracting into %s ...", outdir ? outdir : "the current directory");
     g_rel[0] = 0;
     set_out_base(outdir);
     walk_dir(dk, EK_DIR, root_id(dk), 1, 0, ACT_XALL, &st);
@@ -7389,7 +7545,8 @@ static void cmd_extract_one(AdxDisk *dk, const char *spec, const char *outdir)
     memset(&found, 0, sizeof(found));
     g_rel[0] = 0;
     g_out[0] = 0;
-    out("\nLooking for \"%s\" ...\n", spec);
+    out("\n");
+    out_fillf("", "  ", 0, "Looking for \"%s\" ...", spec);
     for (;;) {
         size_t l = 0;
         AdxItem *v = NULL;
@@ -7450,7 +7607,7 @@ static void cmd_extract_one(AdxDisk *dk, const char *spec, const char *outdir)
         rc_raise(RC_NOTFOUND);
         return;
     }
-    out("Extracting into %s ...\n", outdir ? outdir : "the current directory");
+    out_fillf("", "  ", 0, "Extracting into %s ...", outdir ? outdir : "the current directory");
     set_out_base(outdir);
     process_item(dk, &found, ACT_XONE, level, &st);
     print_extract_summary(&st);
